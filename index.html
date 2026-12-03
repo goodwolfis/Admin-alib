@@ -30,8 +30,8 @@
             </div>
             <h2 class="text-xl font-black text-slate-900 uppercase mb-2">Espace Admin</h2>
             <p class="text-xs text-slate-400 mb-6">Entrez le mot de passe administrateur pour continuer.</p>
-            <input type="password" id="adminPassword" placeholder="Mot de passe" onkeydown="if(event.key==='Enter') checkAdminPassword()" class="w-full bg-slate-100 border border-slate-200 rounded-2xl px-4 py-3 text-center text-sm font-bold focus:outline-none focus:border-[#ff6a00] mb-4">
-            <button onclick="checkAdminPassword()" class="w-full bg-[#ff6a00] text-white font-black py-3 rounded-2xl uppercase text-xs shadow-lg shadow-orange-500/30 active:scale-95 transition-all">Se connecter</button>
+            <input type="password" id="adminPassword" placeholder="Mot de passe" class="w-full bg-slate-100 border border-slate-200 rounded-2xl px-4 py-3 text-center text-sm font-bold focus:outline-none focus:border-[#ff6a00] mb-4">
+            <button type="button" id="adminLoginBtn" class="w-full bg-[#ff6a00] text-white font-black py-3 rounded-2xl uppercase text-xs shadow-lg shadow-orange-500/30 active:scale-95 transition-all cursor-pointer">Se connecter</button>
         </div>
     </div>
 
@@ -49,8 +49,8 @@
         <!-- SECTION 1 : GESTION DES RECHARGES & RETRAITS -->
         <div>
             <div class="bg-white p-1.5 rounded-[1.2rem] flex mb-6 border border-slate-200 shadow-sm">
-                <button id="tabRecharges" onclick="switchAdminTab('recharges')" class="tab-btn tab-active">Dépôts</button>
-                <button id="tabRetraits" onclick="switchAdminTab('retraits')" class="tab-btn">Retraits</button>
+                <button type="button" id="tabRecharges" onclick="switchAdminTab('recharges')" class="tab-btn tab-active">Dépôts</button>
+                <button type="button" id="tabRetraits" onclick="switchAdminTab('retraits')" class="tab-btn">Retraits</button>
             </div>
 
             <div class="mb-4 px-2 flex justify-between items-center">
@@ -69,7 +69,7 @@
         <div class="space-y-6 pt-4 border-t border-slate-200">
             <div class="flex justify-between items-center">
                 <h2 class="text-lg font-black uppercase text-slate-900">Base Utilisateurs</h2>
-                <button onclick="loadAdminData()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition-all">
+                <button type="button" onclick="loadAdminData()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-xl text-xs font-bold transition-all">
                     <i class="fa-solid fa-rotate mr-2"></i> Actualiser
                 </button>
             </div>
@@ -135,19 +135,11 @@
         </a>
     </div>
 
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, onValue, update, get, child, remove } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
-
-        const firebaseConfig = {
-            databaseURL: "https://alibaba-f22a0-default-rtdb.firebaseio.com"
-        };
-
-        const app = initializeApp(firebaseConfig);
-        const db = getDatabase(app);
-        window.currentTab = 'recharges';
+    <script>
+        const DB_URL = "https://alibaba-f22a0-default-rtdb.firebaseio.com";
         const ADMIN_PIN = "alibaba2026";
-        let unsubRequests = null;
+        window.currentTab = 'recharges';
+        let refreshInterval = null;
 
         function parseAmount(val) {
             const num = parseFloat(val);
@@ -158,17 +150,62 @@
             return String(raw || '').replace(/\D/g, '');
         }
 
+        function checkAdminPassword() {
+            const inputEl = document.getElementById('adminPassword');
+            const modalEl = document.getElementById('adminLoginModal');
+            const inputVal = inputEl ? inputEl.value.trim() : '';
+
+            if (inputVal === ADMIN_PIN) {
+                if (modalEl) {
+                    modalEl.style.display = 'none';
+                    modalEl.classList.add('hidden');
+                }
+                fetchRequests();
+                loadAdminData();
+                if (refreshInterval) clearInterval(refreshInterval);
+                refreshInterval = setInterval(fetchRequests, 8000);
+            } else {
+                alert("❌ Mot de passe incorrect !");
+            }
+        }
+
+        window.checkAdminPassword = checkAdminPassword;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const btn = document.getElementById('adminLoginBtn');
+            const passInput = document.getElementById('adminPassword');
+            if (btn) {
+                btn.addEventListener('click', checkAdminPassword);
+            }
+            if (passInput) {
+                passInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        checkAdminPassword();
+                    }
+                });
+            }
+        });
+
+        window.switchAdminTab = function(tab) {
+            window.currentTab = tab;
+            document.getElementById('tabRecharges').className = (tab === 'recharges' ? 'tab-btn tab-active' : 'tab-btn');
+            document.getElementById('tabRetraits').className = (tab === 'retraits' ? 'tab-btn tab-active' : 'tab-btn');
+            fetchRequests();
+        };
+
         async function resolveUserKey(rawUserRef) {
             const cleaned = normalizePhoneKey(rawUserRef);
             if (!cleaned) return null;
 
-            const directSnap = await get(child(ref(db), `users/${cleaned}`));
-            if (directSnap.exists()) return cleaned;
+            const directRes = await fetch(`${DB_URL}/users/${cleaned}.json`);
+            const directData = await directRes.json();
+            if (directData) return cleaned;
 
-            const allSnap = await get(child(ref(db), `users`));
-            if (!allSnap.exists()) return cleaned;
+            const allRes = await fetch(`${DB_URL}/users.json`);
+            const users = await allRes.json();
+            if (!users) return cleaned;
 
-            const users = allSnap.val();
             for (const key in users) {
                 const u = users[key];
                 const uPhone = normalizePhoneKey(u && u.phone ? u.phone : key);
@@ -179,41 +216,20 @@
             return cleaned;
         }
 
-        window.checkAdminPassword = function() {
-            const inputVal = document.getElementById('adminPassword').value;
-            if (inputVal === ADMIN_PIN) {
-                document.getElementById('adminLoginModal').style.display = 'none';
-                fetchRequests();
-                loadAdminData();
-            } else {
-                alert("❌ Mot de passe incorrect !");
-            }
-        };
-
-        window.switchAdminTab = function(tab) {
-            window.currentTab = tab;
-            document.getElementById('tabRecharges').className = (tab === 'recharges' ? 'tab-btn tab-active' : 'tab-btn');
-            document.getElementById('tabRetraits').className = (tab === 'retraits' ? 'tab-btn tab-active' : 'tab-btn');
-            fetchRequests();
-        };
-
-        window.fetchRequests = function() {
-            if (typeof unsubRequests === 'function') {
-                unsubRequests();
-                unsubRequests = null;
-            }
-
+        window.fetchRequests = async function() {
             const container = document.getElementById('adminListContainer');
-            const dbRef = ref(db, window.currentTab);
+            const countEl = document.getElementById('queueCount');
 
-            unsubRequests = onValue(dbRef, (snapshot) => {
+            try {
+                const res = await fetch(`${DB_URL}/${window.currentTab}.json`);
+                const data = await res.json();
+
                 container.innerHTML = "";
                 let pendingCount = 0;
-                const data = snapshot.val();
 
                 if (!data) {
                     displayEmpty();
-                    document.getElementById('queueCount').innerText = "0";
+                    countEl.innerText = "0";
                     return;
                 }
 
@@ -230,16 +246,16 @@
                     }
                 }
 
-                document.getElementById('queueCount').innerText = pendingCount;
+                countEl.innerText = pendingCount;
                 if (pendingCount === 0) displayEmpty();
-            }, (error) => {
+            } catch (error) {
                 console.error(error);
                 container.innerHTML = `
                     <div class="text-center py-10 px-4 bg-red-50 rounded-2xl border border-red-100">
                         <i class="fa-solid fa-triangle-exclamation text-red-500 text-2xl mb-2"></i>
                         <p class="text-red-700 text-xs font-bold">Erreur de synchronisation Firebase.</p>
                     </div>`;
-            });
+            }
         };
 
         function displayEmpty() {
@@ -271,8 +287,8 @@
                         <p class="text-[10px] font-mono font-bold text-slate-700 leading-relaxed bg-white p-2 rounded-lg border border-slate-100 select-all">${txId}</p>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
-                        <button onclick="processAction('recharges', '${key}', 'APPROUVÉ', '${userRef}', ${montant})" class="bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Approuver</button>
-                        <button onclick="processAction('recharges', '${key}', 'REJETÉ')" class="bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Rejeter</button>
+                        <button type="button" onclick="processAction('recharges', '${key}', 'APPROUVÉ', '${userRef}', ${montant})" class="bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Approuver</button>
+                        <button type="button" onclick="processAction('recharges', '${key}', 'REJETÉ')" class="bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Rejeter</button>
                     </div>
                 </div>`;
         }
@@ -298,8 +314,8 @@
                         <p class="text-[11px] font-mono font-black text-slate-900 mt-1 select-all"><i class="fa-solid fa-phone-flip text-slate-400 mr-1"></i> ${num}</p>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
-                        <button onclick="processAction('retraits', '${key}', 'APPROUVÉ')" class="bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Valider Envoi</button>
-                        <button onclick="processAction('retraits', '${key}', 'REJETÉ', '${userRef}', ${montant})" class="bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Rejeter (Restituer)</button>
+                        <button type="button" onclick="processAction('retraits', '${key}', 'APPROUVÉ')" class="bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Valider Envoi</button>
+                        <button type="button" onclick="processAction('retraits', '${key}', 'REJETÉ', '${userRef}', ${montant})" class="bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider py-3 rounded-xl shadow-sm active:scale-95 transition-all">Rejeter (Restituer)</button>
                     </div>
                 </div>`;
         }
@@ -309,24 +325,31 @@
             if (!confirmation) return;
 
             try {
-                const updates = {};
-                updates[`/${endpoint}/${key}/status`] = status;
-                await update(ref(db), updates);
+                await fetch(`${DB_URL}/${endpoint}/${key}.json`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: status })
+                });
 
                 const amt = parseAmount(montant);
                 if (userRef && amt > 0 && ((endpoint === 'recharges' && status === 'APPROUVÉ') || (endpoint === 'retraits' && status === 'REJETÉ'))) {
                     const userKey = await resolveUserKey(userRef);
                     if (userKey) {
-                        const userSnapshot = await get(child(ref(db), `users/${userKey}`));
-                        if (userSnapshot.exists()) {
-                            const user = userSnapshot.val();
+                        const userRes = await fetch(`${DB_URL}/users/${userKey}.json`);
+                        const user = await userRes.json();
+                        if (user) {
                             const nouveauSolde = parseAmount(user.balance) + amt;
-                            await update(ref(db), { [`/users/${userKey}/balance`]: nouveauSolde });
+                            await fetch(`${DB_URL}/users/${userKey}.json`, {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ balance: nouveauSolde })
+                            });
                         }
                     }
                 }
 
                 alert("✅ Opération complétée avec succès !");
+                fetchRequests();
                 loadAdminData();
             } catch (e) {
                 console.error(e);
@@ -336,8 +359,8 @@
 
         window.loadAdminData = async function() {
             try {
-                const res = await get(child(ref(db), `users`));
-                const users = res.val();
+                const res = await fetch(`${DB_URL}/users.json`);
+                const users = await res.json();
 
                 const tbody = document.getElementById('usersTableBody');
                 tbody.innerHTML = "";
@@ -372,8 +395,8 @@
                             <td class="py-4 px-4 font-bold text-blue-600">FC ${solde.toLocaleString()}</td>
                             <td class="py-4 px-4 text-slate-400 font-mono">${u.referredBy || 'DIRECT'}</td>
                             <td class="py-4 px-4 text-right space-x-2">
-                                <button onclick="editUserSolde('${id}', ${solde})" class="bg-blue-50 text-blue-600 px-3 py-1.5 rounded-xl font-bold text-[10px] hover:bg-blue-100">Modifier Solde</button>
-                                <button onclick="deleteUser('${id}')" class="bg-red-50 text-red-600 px-3 py-1.5 rounded-xl font-bold text-[10px] hover:bg-red-100">Supprimer</button>
+                                <button type="button" onclick="editUserSolde('${id}', ${solde})" class="bg-blue-50 text-blue-600 px-3 py-1.5 rounded-xl font-bold text-[10px] hover:bg-blue-100">Modifier Solde</button>
+                                <button type="button" onclick="deleteUser('${id}')" class="bg-red-50 text-red-600 px-3 py-1.5 rounded-xl font-bold text-[10px] hover:bg-red-100">Supprimer</button>
                             </td>
                         </tr>
                     `;
@@ -381,4 +404,47 @@
 
                 document.getElementById('statTotalUsers').innerText = totalUsers;
                 document.getElementById('statTotalSolde').innerText = `FC ${sumSolde.toLocaleString()}`;
-                document.getElementById('statTotalVips').inner
+                document.getElementById('statTotalVips').innerText = sumVips;
+
+            } catch (e) {
+                console.error("Erreur chargement admin", e);
+            }
+        };
+
+        window.editUserSolde = async function(userId, currentSolde) {
+            const newAmountStr = prompt("Entrez le nouveau solde pour cet utilisateur (en FC) :", currentSolde);
+            if (newAmountStr === null) return;
+            const newSolde = parseFloat(newAmountStr);
+            if (isNaN(newSolde)) {
+                alert("Montant invalide !");
+                return;
+            }
+
+            try {
+                await fetch(`${DB_URL}/users/${userId}.json`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ balance: newSolde })
+                });
+                alert("✅ Solde mis à jour avec succès !");
+                loadAdminData();
+            } catch (e) {
+                alert("Erreur lors de la mise à jour.");
+            }
+        };
+
+        window.deleteUser = async function(userId) {
+            if (!confirm("⚠️ Êtes-vous sûr de vouloir supprimer cet utilisateur ?")) return;
+            try {
+                await fetch(`${DB_URL}/users/${userId}.json`, {
+                    method: 'DELETE'
+                });
+                alert("🗑️ Utilisateur supprimé.");
+                loadAdminData();
+            } catch (e) {
+                alert("Erreur lors de la suppression.");
+            }
+        };
+    </script>
+</body>
+</html>
